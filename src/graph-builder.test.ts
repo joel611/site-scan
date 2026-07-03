@@ -21,6 +21,9 @@ function makeNode(id: string, section: string): GraphNode {
     navSource: null,
     navSection: null,
     role: 'moon',
+    x: 0,
+    y: 0,
+    z: 0,
   }
 }
 

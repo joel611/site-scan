@@ -6,19 +6,16 @@ import type { Graph } from "./types"
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 export async function generateReport(graph: Graph, domain: string): Promise<void> {
-  const sigmaSource = readFileSync(join(__dirname, "../node_modules/sigma/dist/sigma.min.js"), "utf-8")
-  const graphologySource = readFileSync(join(__dirname, "../node_modules/graphology/dist/graphology.umd.min.js"), "utf-8")
-  const forceAtlas2Source = readFileSync(join(__dirname, "vendor/forceatlas2.bundle.js"), "utf-8")
-  const noverlapSource = readFileSync(join(__dirname, "vendor/noverlap.bundle.js"), "utf-8")
+  const threeSource = readFileSync(join(__dirname, "vendor/three.bundle.js"), "utf-8")
   const graphJson = JSON.stringify({ nodes: graph.nodes, edges: graph.edges, stats: graph.stats })
   const timestamp = new Date().toISOString()
   const outputFile = `${domain.replace(/\./g, "-")}-scan.html`
 
-  const html = buildHtml(graphJson, sigmaSource, graphologySource, forceAtlas2Source, noverlapSource, domain, timestamp, graph.stats)
+  const html = buildHtml(graphJson, threeSource, domain, timestamp, graph.stats)
   await Bun.write(outputFile, html)
 }
 
-function buildHtml(graphJson: string, sigmaSource: string, graphologySource: string, forceAtlas2Source: string, noverlapSource: string, domain: string, timestamp: string, stats: any): string {
+function buildHtml(graphJson: string, threeSource: string, domain: string, timestamp: string, stats: any): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -60,9 +57,7 @@ input[type=range] { width: 100%; accent-color: #a78bfa; }
 .toggle-btn.active { background: #2d2455; border-color: #7c3aed; color: #a78bfa; }
 
 #graph-canvas { flex: 1; position: relative; overflow: hidden; }
-#sigma-container { width: 100%; height: 100%; position: relative; }
-#hull-canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
-#sigma-container > canvas { z-index: 1; }
+#graph-canvas canvas { display: block; width: 100% !important; height: 100% !important; }
 
 /* Tooltip */
 #tooltip { position: absolute; background: #1a1d27; border: 1px solid #2d3148; border-radius: 8px; padding: 10px 14px; font-size: 12px; pointer-events: none; max-width: 280px; z-index: 100; opacity: 0; transition: opacity 0.1s; }
@@ -166,7 +161,6 @@ h3.section-title { font-size: 14px; font-weight: 600; color: #e2e8f0; margin-bot
       </div>
     </div>
     <div id="graph-canvas">
-      <div id="sigma-container"><canvas id="hull-canvas"></canvas></div>
       <div id="tooltip">
         <div class="t-title" id="tt-title"></div>
         <div class="t-url" id="tt-url"></div>
@@ -207,16 +201,7 @@ h3.section-title { font-size: 14px; font-weight: 600; color: #e2e8f0; margin-bot
 const GRAPH_DATA = ${graphJson};
 </script>
 <script>
-${graphologySource}
-</script>
-<script>
-${forceAtlas2Source}
-</script>
-<script>
-${noverlapSource}
-</script>
-<script>
-${sigmaSource}
+${threeSource}
 </script>
 <script>
 // --- State ---
@@ -236,13 +221,6 @@ const hasCommunityData = GRAPH_DATA.nodes.some(n => n.community);
 const colorGroups = [...new Set(GRAPH_DATA.nodes.map(n => n.navSection || (hasCommunityData ? n.community : null) || n.section))];
 const colorScale = (group) => TABLEAU10[colorGroups.indexOf(group) % TABLEAU10.length];
 function getGroupKey(n) { return n.navSection || (hasCommunityData ? n.community : null) || n.section; }
-
-function colorWithOpacity(hex, opacity) {
-  const r = parseInt(hex.slice(1,3), 16);
-  const g = parseInt(hex.slice(3,5), 16);
-  const b = parseInt(hex.slice(5,7), 16);
-  return \`rgba(\${r},\${g},\${b},\${opacity})\`;
-}
 
 // --- Tab switcher ---
 function switchTab(tab) {
@@ -310,7 +288,6 @@ function toggleFilter(type) {
   } else if (type === 'hulls') {
     filters.showHulls = !filters.showHulls;
     document.getElementById('hulls-btn').classList.toggle('active', filters.showHulls);
-    sigma.refresh();
     return;
   }
   refreshGraph();
@@ -322,29 +299,6 @@ function isVisible(n) {
     && n.depth <= filters.depthMax
     && (filters.showOrphan || !n.orphan)
     && (filters.showDead || !n.dead);
-}
-
-// --- Convex hull (Graham scan) ---
-function cross(o, a, b) {
-  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-}
-function convexHull(points) {
-  if (points.length < 3) return null;
-  const pts = points.slice().sort((a, b) => a.x === b.x ? a.y - b.y : a.x - b.x);
-  const lower = [];
-  for (const p of pts) {
-    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
-    lower.push(p);
-  }
-  const upper = [];
-  for (let i = pts.length - 1; i >= 0; i--) {
-    const p = pts[i];
-    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
-    upper.push(p);
-  }
-  lower.pop();
-  upper.pop();
-  return lower.concat(upper);
 }
 
 // --- Color utilities ---
@@ -390,16 +344,6 @@ function hslToHex(h, s, l) {
   return '#' + hex2(r) + hex2(g) + hex2(b);
 }
 
-// --- Role-based sizing ---
-function getRoleSize(n, role, tierMaxInbound) {
-  if (role === 'sun') return 45;
-  if (role === 'asteroid') return 8;
-  const [baseMin, baseMax] = role === 'planet' ? [22, 28] : [11, 16];
-  const maxInbound = tierMaxInbound[role] || 1;
-  const navMultiplier = n.navSource === 'nav' ? 1.5 : n.navSource === 'footer' ? 1.3 : 1.0;
-  return baseMin + (baseMax-baseMin) * Math.min(1, (n.inbound * navMultiplier)/maxInbound);
-}
-
 // --- Role-based color ---
 function getRoleColor(n, role) {
   if (role === 'sun') return '#FFD700';
@@ -411,111 +355,6 @@ function getRoleColor(n, role) {
   return hslToHex(h, s*0.4, 60); // asteroid
 }
 
-// --- Orbital seed ---
-function computeOrbitalPositions(nodes) {
-  const positions = new Map();
-  const nodeCount = nodes.length;
-  const planetRadius = 8 * Math.sqrt(nodeCount);
-  const moonRadius = planetRadius * 2;
-  const asteroidRadius = planetRadius * 3;
-
-  const sunNode = nodes.find(n => n.depth === 0);
-  if (sunNode) positions.set(sunNode.id, { x: 0, y: 0 });
-
-  const byCommunity = new Map();
-  for (const n of nodes) {
-    const role = n.role;
-    if (role === 'sun') continue;
-    const key = n.community != null ? n.community : '__orphan__';
-    if (!byCommunity.has(key)) byCommunity.set(key, { planets: [], moons: [], asteroids: [] });
-    const g = byCommunity.get(key);
-    if (role === 'planet') g.planets.push(n);
-    else if (role === 'moon') g.moons.push(n);
-    else g.asteroids.push(n);
-  }
-
-  const communityKeys = [...byCommunity.keys()].filter(k => k !== '__orphan__');
-  const communitySizes = new Map();
-  for (const key of communityKeys) {
-    const g = byCommunity.get(key);
-    communitySizes.set(key, g.planets.length + g.moons.length + g.asteroids.length);
-  }
-  const totalCommunityNodes = [...communitySizes.values()].reduce((a,b) => a+b, 0) || 1;
-
-  let arcStart = 0;
-  const communityArcStart = new Map();
-  const communityArcFraction = new Map();
-  for (const key of communityKeys) {
-    const fraction = (communitySizes.get(key) || 0) / totalCommunityNodes;
-    communityArcStart.set(key, arcStart);
-    communityArcFraction.set(key, fraction);
-    arcStart += fraction * 2 * Math.PI;
-  }
-
-  for (const key of communityKeys) {
-    const g = byCommunity.get(key);
-    const arcFraction = communityArcFraction.get(key);
-    const arcStartAngle = communityArcStart.get(key);
-    const arcSpan = arcFraction * 2 * Math.PI * 0.8;
-    const centroidAngle = arcStartAngle + arcFraction * Math.PI;
-
-    const numPlanets = g.planets.length;
-    g.planets.forEach((n, i) => {
-      const angle = arcStartAngle + arcFraction * 2 * Math.PI * ((i + 0.5) / (numPlanets || 1));
-      positions.set(n.id, { x: Math.cos(angle)*planetRadius, y: Math.sin(angle)*planetRadius });
-    });
-
-    const sortedMoons = [...g.moons].sort((a, b) => {
-      if (a.subcluster == null && b.subcluster != null) return 1;
-      if (a.subcluster != null && b.subcluster == null) return -1;
-      if (a.subcluster != null && b.subcluster != null) return String(a.subcluster).localeCompare(String(b.subcluster));
-      return 0;
-    });
-    const moonLocalRadius = planetRadius * 0.55;
-    sortedMoons.forEach((n, i) => {
-      if (numPlanets === 0) {
-        const offset = sortedMoons.length > 1 ? arcSpan*(i/(sortedMoons.length-1)) - arcSpan/2 : 0;
-        positions.set(n.id, { x: Math.cos(centroidAngle+offset)*moonRadius, y: Math.sin(centroidAngle+offset)*moonRadius });
-        return;
-      }
-      const planetIndex = i % numPlanets;
-      const planet = g.planets[planetIndex];
-      const planetPos = positions.get(planet.id);
-      const planetAngle = Math.atan2(planetPos.y, planetPos.x);
-      const moonsForPlanet = Math.ceil(sortedMoons.length / numPlanets);
-      const indexForPlanet = Math.floor(i / numPlanets);
-      const spread = moonsForPlanet > 1 ? (Math.PI * 1.2) / (moonsForPlanet - 1) : 0;
-      const moonAngle = planetAngle + indexForPlanet * spread - (spread * (moonsForPlanet - 1) / 2);
-      positions.set(n.id, {
-        x: planetPos.x + Math.cos(moonAngle) * moonLocalRadius,
-        y: planetPos.y + Math.sin(moonAngle) * moonLocalRadius,
-      });
-    });
-
-    g.asteroids.forEach((n, i) => {
-      const jitter = (i*0.5 + 0.3) * (i%2===0 ? 1 : -1);
-      const angle = centroidAngle + jitter;
-      const r = asteroidRadius * (0.9 + (i%3)*0.1);
-      positions.set(n.id, { x: Math.cos(angle)*r, y: Math.sin(angle)*r });
-    });
-  }
-
-  const orphanGroup = byCommunity.get('__orphan__');
-  if (orphanGroup) {
-    const orphans = [...orphanGroup.planets, ...orphanGroup.moons, ...orphanGroup.asteroids];
-    orphans.forEach((n, i) => {
-      const angle = (i / Math.max(1, orphans.length)) * 2 * Math.PI;
-      positions.set(n.id, { x: Math.cos(angle)*asteroidRadius, y: Math.sin(angle)*asteroidRadius });
-    });
-  }
-
-  for (const n of nodes) {
-    if (!positions.has(n.id)) positions.set(n.id, { x: Math.random()*100, y: Math.random()*100 });
-  }
-
-  return positions;
-}
-
 // --- Graph setup ---
 const nodeById = new Map(GRAPH_DATA.nodes.map(n => [n.id, n]));
 const edgesFrom = new Map(GRAPH_DATA.nodes.map(n => [n.id, []]));
@@ -525,340 +364,169 @@ GRAPH_DATA.edges.forEach(e => {
   if (edgesTo.has(e.target)) edgesTo.get(e.target).push(e.source);
 });
 
-const neighborMap = new Map(GRAPH_DATA.nodes.map(n => [n.id, new Set()]));
-GRAPH_DATA.edges.forEach(e => {
-  if (neighborMap.has(e.source)) neighborMap.get(e.source).add(e.target);
-  if (neighborMap.has(e.target)) neighborMap.get(e.target).add(e.source);
-});
-
-function getPathLabel(url) {
-  try {
-    const path = new URL(url).pathname;
-    const parts = path.split('/').filter(Boolean);
-    return parts[parts.length - 1] || '/';
-  } catch {
-    return url;
-  }
-}
-
-const tierMaxInbound = { sun: 0, planet: 0, moon: 0, asteroid: 0 };
-GRAPH_DATA.nodes.forEach(n => {
-  const role = n.role;
-  if (role && n.inbound > tierMaxInbound[role]) tierMaxInbound[role] = n.inbound;
-});
-
-const orbitalPositions = computeOrbitalPositions(GRAPH_DATA.nodes);
-
-const Graph = graphology.Graph;
-const graph = new Graph();
-
-GRAPH_DATA.nodes.forEach(n => {
-  const nRole = n.role || 'moon';
-  const pos = orbitalPositions.get(n.id) || { x: 0, y: 0 };
-  graph.addNode(n.id, {
-    x: pos.x,
-    y: pos.y,
-    size: getRoleSize(n, nRole, tierMaxInbound),
-    color: getRoleColor(n, nRole),
-    label: GRAPH_DATA.stats.isMultilingual && n.lang !== 'default'
-      ? getPathLabel(n.url) + ' (' + n.lang + ')'
-      : getPathLabel(n.url),
-    lang: n.lang,
-    depth: n.depth,
-    section: n.section,
-    community: n.community,
-    subcluster: n.subcluster,
-    navSource: n.navSource,
-    navSection: n.navSection,
-    orphan: n.orphan,
-    dead: n.dead,
-    status: n.status,
-    title: n.title,
-    url: n.url,
-    inbound: n.inbound,
-    outbound: n.outbound,
-    langVariants: n.langVariants,
-    missingLangs: n.missingLangs,
-    role: nRole,
-  });
-});
-
-GRAPH_DATA.edges.forEach(e => {
-  if (graph.hasNode(e.source) && graph.hasNode(e.target)) {
-    graph.addEdge(e.source, e.target, { size: 0.8 });
-  }
-});
-
-graph.forEachEdge((edge, _attrs, source, target) => {
-  const srcCom = graph.getNodeAttribute(source, 'community');
-  const tgtCom = graph.getNodeAttribute(target, 'community');
-  graph.setEdgeAttribute(edge, 'weight', srcCom != null && srcCom === tgtCom ? 2.0 : 0.3);
-});
-
-const _sunNode = GRAPH_DATA.nodes.find(n => n.depth === 0);
-if (_sunNode) graph.setNodeAttribute(_sunNode.id, 'fixed', true);
-
-// Set FA2 mass per role so heavier nodes anchor their community
-graph.forEachNode((id, attrs) => {
-  const mass = ({ sun: 60, planet: 20, moon: 4, asteroid: 1 })[attrs.role] ?? 4;
-  graph.setNodeAttribute(id, 'mass', mass);
-});
-
-// --- Layout ---
-function getFA2Settings(nodeCount) {
-  const isSmall  = nodeCount < 300;
-  const isMedium = nodeCount >= 300  && nodeCount < 1500;
-  const isLarge  = nodeCount >= 1500 && nodeCount < 8000;
-  return {
-    gravity:                        isSmall ? 0.9 : isMedium ? 0.6 : isLarge ? 0.35 : 0.15,
-    scalingRatio:                   isSmall ? 8   : isMedium ? 18  : isLarge ? 40   : 80,
-    slowDown:                       isSmall ? 1   : isMedium ? 2   : isLarge ? 3    : 5,
-    strongGravityMode:              false,
-    barnesHutOptimize:              nodeCount > 200,
-    barnesHutTheta:                 isLarge ? 0.8 : 0.6,
-    edgeWeightInfluence:            0.8,
-    outboundAttractionDistribution: true,
-    linLogMode:                     false,
-    adjustSizes:                    true,
-  };
-}
-
-const _nodeCount = GRAPH_DATA.nodes.length;
-forceAtlas2.assign(graph, {
-  iterations: _nodeCount < 300 ? 200 : _nodeCount < 1500 ? 175 : 150,
-  settings: getFA2Settings(_nodeCount),
-});
-
-noverlap.assign(graph, { maxIterations: 20, ratio: 1.1, margin: 8, expansion: 1.05 });
-
-// Store baseline positions for deterministic re-clustering
-const baselinePositions = {};
-GRAPH_DATA.nodes.forEach(n => {
-  baselinePositions[n.id] = {
-    x: graph.getNodeAttribute(n.id, 'x'),
-    y: graph.getNodeAttribute(n.id, 'y'),
-  };
-});
-
-// --- Sigma ---
-const container = document.getElementById('sigma-container');
-const sigma = new Sigma(graph, container, {
-  renderLabels: true,
-  labelSize: 9,
-  labelColor: { color: '#64748b' },
-  labelDensity: 0.1,
-  labelGridCellSize: 70,
-  labelRenderedSizeThreshold: 6,
-  hideEdgesOnMove: true,
-  minCameraRatio: 0.002,
-  maxCameraRatio: 50,
-  zIndex: true,
-  defaultNodeColor: '#999',
-  defaultEdgeColor: '#2d3148',
-  edgeColor: 'default',
-});
-
+// --- State ---
 let selectedNodeId = null;
 let panelNode = null;
 let hoveredNodeId = null;
-let planetFocusId = null;
 
-// Blend hex color toward dark bg (#0f172a) by amount [0..1]
-function dimColor(hex, amount) {
-  const r = parseInt(hex.slice(1,3),16), g = parseInt(hex.slice(3,5),16), b = parseInt(hex.slice(5,7),16);
-  const br = 15, bg_ = 23, bb = 42; // #0f172a
-  const to = (c, base) => Math.round(base + (c - base) * amount);
-  return '#' + [to(r,br), to(g,bg_), to(b,bb)].map(v => v.toString(16).padStart(2,'0')).join('');
-}
-// Lighten hex color by factor (1.0 = no change, 1.5 = 50% toward white)
-function brightenColor(hex, factor) {
-  const r = parseInt(hex.slice(1,3),16), g = parseInt(hex.slice(3,5),16), b = parseInt(hex.slice(5,7),16);
-  const up = (c) => Math.round(Math.min(255, c + (255-c)*(factor-1)/factor));
-  return '#' + [up(r),up(g),up(b)].map(v => v.toString(16).padStart(2,'0')).join('');
+// ── Three.js 3D Graph Renderer ──────────────────────────────────────────────
+
+const container = document.getElementById('graph-canvas');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(container.clientWidth, container.clientHeight);
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0f1117);
+scene.fog = new THREE.FogExp2(0x0f1117, 0.00015);
+
+const nodeCount = GRAPH_DATA.nodes.length;
+const spread = 8 * Math.sqrt(nodeCount) * 4;
+
+const camera = new THREE.PerspectiveCamera(60, container.clientWidth / container.clientHeight, 0.1, 100000);
+camera.position.set(0, spread * 0.3, spread);
+camera.lookAt(0, 0, 0);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.minDistance = 10;
+controls.maxDistance = spread * 5;
+
+// Lighting
+scene.add(new THREE.AmbientLight(0x334466, 1.5));
+const sunLight = new THREE.PointLight(0xa78bfa, 3, spread * 3);
+sunLight.position.set(0, 0, 0);
+scene.add(sunLight);
+
+// 3D role size
+function getRoleSize3d(n) {
+  const role = n.role || 'moon';
+  if (role === 'sun') return 18;
+  if (role === 'planet') return 8;
+  if (role === 'moon') return 4;
+  return 2.5;
 }
 
-sigma.setSetting('nodeReducer', (node, data) => {
-  if (!isVisible(data)) return { ...data, hidden: true };
-  const isSelected = node === selectedNodeId;
-  const isHovered = node === hoveredNodeId;
-  const neighbors = hoveredNodeId ? neighborMap.get(hoveredNodeId) : null;
-  const isNeighbor = neighbors ? neighbors.has(node) : false;
-  const isDim = (planetFocusId && data.community !== graph.getNodeAttribute(planetFocusId, 'community'))
-    || (hoveredNodeId && !isHovered && !isNeighbor);
-  return {
-    ...data,
-    color: isDim ? dimColor(data.color, data.orphan ? 0.15 : 0.2) : data.color,
-    size: isSelected ? data.size * 1.4 : isHovered ? data.size * 1.2 : data.size,
-    zIndex: data.dead ? 2 : (data.orphan ? 0 : 1),
-    highlighted: isSelected || isHovered,
-    borderColor: isSelected ? '#ffffff' : (data.dead ? '#dc2626' : 'rgba(255,255,255,0.15)'),
-    borderSize: isSelected ? 2 : 1,
-  };
+// ── Nodes (InstancedMesh) ────────────────────────────────────────────────────
+const sphereGeo = new THREE.SphereGeometry(1, 12, 8);
+const sphereMat = new THREE.MeshPhongMaterial({ vertexColors: true });
+const instancedMesh = new THREE.InstancedMesh(sphereGeo, sphereMat, GRAPH_DATA.nodes.length);
+instancedMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+scene.add(instancedMesh);
+
+const dummy = new THREE.Object3D();
+const nodeIndexMap = new Map();
+
+function rebuildInstances() {
+  let idx = 0;
+  nodeIndexMap.clear();
+  GRAPH_DATA.nodes.forEach(n => {
+    const visible = isVisible(n);
+    const color = new THREE.Color(getRoleColor(n, n.role || 'moon'));
+    instancedMesh.setColorAt(idx, color);
+    const size = getRoleSize3d(n);
+    dummy.position.set(n.x, n.y, n.z || 0);
+    dummy.scale.setScalar(visible ? size : 0);
+    dummy.updateMatrix();
+    instancedMesh.setMatrixAt(idx, dummy.matrix);
+    nodeIndexMap.set(n.id, idx);
+    idx++;
+  });
+  instancedMesh.instanceMatrix.needsUpdate = true;
+  if (instancedMesh.instanceColor) instancedMesh.instanceColor.needsUpdate = true;
+}
+rebuildInstances();
+
+// Sun glow
+const _sunNode = GRAPH_DATA.nodes.find(n => n.depth === 0);
+if (_sunNode) {
+  const glowGeo = new THREE.SphereGeometry(28, 24, 16);
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xa78bfa, transparent: true, opacity: 0.12 });
+  const glow = new THREE.Mesh(glowGeo, glowMat);
+  glow.position.set(_sunNode.x, _sunNode.y, _sunNode.z || 0);
+  scene.add(glow);
+}
+
+// ── Edges (LineSegments) ─────────────────────────────────────────────────────
+const edgePositions = new Float32Array(GRAPH_DATA.edges.length * 6);
+let _ei = 0;
+GRAPH_DATA.edges.forEach(e => {
+  const s = nodeById.get(e.source);
+  const t = nodeById.get(e.target);
+  if (!s || !t) { _ei += 6; return; }
+  edgePositions[_ei++] = s.x; edgePositions[_ei++] = s.y; edgePositions[_ei++] = s.z || 0;
+  edgePositions[_ei++] = t.x; edgePositions[_ei++] = t.y; edgePositions[_ei++] = t.z || 0;
 });
+const edgeGeo = new THREE.BufferGeometry();
+edgeGeo.setAttribute('position', new THREE.BufferAttribute(edgePositions, 3));
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x2d3148, transparent: true, opacity: 0.35 });
+const edgeLines = new THREE.LineSegments(edgeGeo, edgeMat);
+scene.add(edgeLines);
 
-sigma.setSetting('edgeReducer', (edge, data) => {
-  const source = graph.source(edge);
-  const target = graph.target(edge);
-  const sourceData = graph.getNodeAttributes(source);
-  const targetData = graph.getNodeAttributes(target);
-  if (!isVisible(sourceData) || !isVisible(targetData)) return { ...data, hidden: true };
-  if (planetFocusId) {
-    const focusedCommunity = graph.getNodeAttribute(planetFocusId, 'community');
-    const inFocus = sourceData.community === focusedCommunity && targetData.community === focusedCommunity;
-    return { ...data, color: inFocus ? brightenColor('#a78bfa', 1.3) : dimColor('#2d3148', 0.15), size: inFocus ? data.size * 2 : data.size * 0.4 };
+// ── Mouse picking (Raycaster) ────────────────────────────────────────────────
+const raycaster = new THREE.Raycaster();
+raycaster.params.Points = { threshold: 5 };
+const mouse = new THREE.Vector2(-999, -999);
+
+renderer.domElement.addEventListener('mousemove', e => {
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const hits = raycaster.intersectObject(instancedMesh);
+  if (hits.length > 0) {
+    const hitIdx = hits[0].instanceId;
+    const node = GRAPH_DATA.nodes[hitIdx];
+    if (node && isVisible(node)) {
+      hoveredNodeId = node.id;
+      const gv = document.getElementById('graph-view');
+      const gvRect = gv.getBoundingClientRect();
+      showTooltip({ x: e.clientX - gvRect.left, y: e.clientY - gvRect.top }, node);
+    } else {
+      hoveredNodeId = null;
+      hideTooltip();
+    }
+  } else {
+    hoveredNodeId = null;
+    hideTooltip();
   }
-  const isHighlighted = hoveredNodeId && (source === hoveredNodeId || target === hoveredNodeId);
-  return {
-    ...data,
-    color: isHighlighted ? brightenColor('#a78bfa', 1.3) : dimColor('#2d3148', hoveredNodeId ? 0.15 : 1.0),
-    size: isHighlighted ? Math.max(2, data.size * 3) : data.size * (hoveredNodeId ? 0.4 : 1),
-  };
 });
 
-// --- Events ---
-sigma.on('clickNode', ({ node, event }) => {
-  event.original.stopPropagation();
-  const role = graph.getNodeAttribute(node, 'role');
-  if (role === 'planet') {
-    if (planetFocusId === node) {
-      planetFocusId = null;
+renderer.domElement.addEventListener('click', e => {
+  if (hoveredNodeId) {
+    if (selectedNodeId === hoveredNodeId) {
+      selectedNodeId = null;
       closePanel();
     } else {
-      planetFocusId = node;
-      openPanel(nodeById.get(node));
+      selectedNodeId = hoveredNodeId;
+      openPanel(nodeById.get(hoveredNodeId));
     }
-    sigma.refresh();
-    return;
-  }
-  if (selectedNodeId === node) {
-    closePanel();
   } else {
-    openPanel(nodeById.get(node));
-  }
-});
-sigma.on('clickStage', () => {
-  planetFocusId = null;
-  closePanel();
-});
-
-sigma.on('enterNode', ({ node, event }) => {
-  hoveredNodeId = node;
-  showTooltip(event, nodeById.get(node));
-  sigma.refresh();
-});
-
-sigma.on('leaveNode', () => {
-  hoveredNodeId = null;
-  hideTooltip();
-  sigma.refresh();
-});
-
-// --- Drag ---
-let draggedNode = null;
-let dragging = false;
-sigma.on('downNode', ({ node }) => {
-  draggedNode = node;
-  dragging = true;
-  sigma.getCamera().disable();
-});
-sigma.on('moveBody', ({ event }) => {
-  if (!dragging || !draggedNode) return;
-  const pos = sigma.viewportToGraph({ x: event.x, y: event.y });
-  graph.setNodeAttribute(draggedNode, 'x', pos.x);
-  graph.setNodeAttribute(draggedNode, 'y', pos.y);
-  sigma.refresh();
-});
-sigma.on('upStage', () => {
-  if (dragging) {
-    dragging = false;
-    draggedNode = null;
-    sigma.getCamera().enable();
-  }
-});
-sigma.on('upNode', () => {
-  if (dragging) {
-    dragging = false;
-    draggedNode = null;
-    sigma.getCamera().enable();
+    selectedNodeId = null;
+    closePanel();
   }
 });
 
-// --- Hulls ---
-const hullCanvas = document.getElementById('hull-canvas');
-const hullCtx = hullCanvas.getContext('2d');
-function resizeHullCanvas() {
-  const rect = container.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  hullCanvas.width = rect.width * dpr;
-  hullCanvas.height = rect.height * dpr;
-  hullCanvas.style.width = rect.width + 'px';
-  hullCanvas.style.height = rect.height + 'px';
-  hullCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+// ── Resize ───────────────────────────────────────────────────────────────────
+window.addEventListener('resize', () => {
+  camera.aspect = container.clientWidth / container.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(container.clientWidth, container.clientHeight);
+});
+
+// ── Animate ──────────────────────────────────────────────────────────────────
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
 }
-resizeHullCanvas();
-window.addEventListener('resize', () => { resizeHullCanvas(); sigma.refresh(); });
+animate();
 
-sigma.on('afterRender', () => {
-  if (!filters.showHulls) {
-    hullCtx.clearRect(0, 0, hullCanvas.width, hullCanvas.height);
-    return;
-  }
-  hullCtx.clearRect(0, 0, hullCanvas.width, hullCanvas.height);
-  const visibleNodes = GRAPH_DATA.nodes.filter(n => isVisible(n));
-  const byGroup = {};
-  visibleNodes.forEach(n => {
-    const key = getGroupKey(n);
-    if (!byGroup[key]) byGroup[key] = [];
-    const x = graph.getNodeAttribute(n.id, 'x');
-    const y = graph.getNodeAttribute(n.id, 'y');
-    byGroup[key].push({ id: n.id, x, y, size: graph.getNodeAttribute(n.id, 'size') });
-  });
-
-  Object.entries(byGroup).forEach(([group, nodes]) => {
-    if (nodes.length === 0) return;
-    const color = colorScale(group);
-    hullCtx.fillStyle = colorWithOpacity(color, 0.08);
-    hullCtx.strokeStyle = colorWithOpacity(color, 0.30);
-    hullCtx.setLineDash([4, 3]);
-    hullCtx.lineWidth = 1.5;
-
-    if (nodes.length === 1) {
-      const pos = sigma.graphToViewport(nodes[0]);
-      const r = nodes[0].size + 12;
-      hullCtx.beginPath();
-      hullCtx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
-      hullCtx.fill();
-      hullCtx.stroke();
-    } else if (nodes.length === 2) {
-      const p1 = sigma.graphToViewport(nodes[0]);
-      const p2 = sigma.graphToViewport(nodes[1]);
-      const dx = p2.x - p1.x;
-      const dy = p2.y - p1.y;
-      const r = Math.sqrt(dx*dx + dy*dy) / 2 + nodes[0].size + 12;
-      const cx = (p1.x + p2.x) / 2;
-      const cy = (p1.y + p2.y) / 2;
-      hullCtx.beginPath();
-      hullCtx.arc(cx, cy, r, 0, Math.PI * 2);
-      hullCtx.fill();
-      hullCtx.stroke();
-    } else {
-      const pts = nodes.map(n => sigma.graphToViewport(n));
-      const hull = convexHull(pts);
-      if (!hull || hull.length < 3) return;
-      hullCtx.beginPath();
-      hullCtx.moveTo(hull[0].x, hull[0].y);
-      for (let i = 1; i < hull.length; i++) {
-        hullCtx.lineTo(hull[i].x, hull[i].y);
-      }
-      hullCtx.closePath();
-      hullCtx.fill();
-      hullCtx.stroke();
-    }
-  });
-});
-
+// ── Filter refresh ────────────────────────────────────────────────────────────
 function refreshGraph() {
-  sigma.refresh();
+  rebuildInstances();
 }
 
 // --- Tooltip ---
@@ -998,7 +666,7 @@ function openPanel(node) {
   renderSources(node.id);
   renderBacklinks(node.id);
   document.getElementById('detail-panel').classList.add('open');
-  sigma.refresh();
+  refreshGraph();
 }
 
 function renderNodeList(container, nodes, cap) {
@@ -1079,7 +747,7 @@ function closePanel() {
   document.getElementById('detail-panel').classList.remove('open');
   panelNode = null;
   selectedNodeId = null;
-  sigma.refresh();
+  refreshGraph();
 }
 
 function visitPage() {
@@ -1090,11 +758,6 @@ function focusNode(id) {
   const node = nodeById.get(id);
   if (!node) return;
   openPanel(node);
-  const nodeX = graph.getNodeAttribute(id, 'x');
-  const nodeY = graph.getNodeAttribute(id, 'y');
-  if (nodeX !== undefined) {
-    sigma.getCamera().animate({ x: nodeX, y: nodeY, ratio: 0.5 }, { duration: 500 });
-  }
 }
 
 // --- Links view ---
