@@ -51,6 +51,9 @@ export interface GraphNode {
   navSource: "nav" | "nav-sub" | "footer" | null
   navSection: string | null
   role: NodeRole
+  x: number
+  y: number
+  z: number
   langVariants?: Record<string, LangVariant>
   missingLangs?: string[]
   _embedding?: number[] | null

@@ -1,5 +1,6 @@
 import { parse } from "node-html-parser"
 import type { CrawlRecord, Graph, GraphEdge, GraphNode, GraphStats, LangStat, LangVariant, NodeRole, SectionStat, TemplateStat } from "./types"
+import { computeLayout } from "./orbital-layout"
 
 const LANG_RE = /^[a-z]{2}(-[a-z]{2,4})?$/i
 const LANG_OVERLAP_THRESHOLD = 0.30
@@ -626,6 +627,9 @@ export async function buildGraph(
       navSource: null,
       navSection: null,
       role: 'moon',
+      x: 0,
+      y: 0,
+      z: 0,
       langVariants: rec.langVariants,
       missingLangs: rec.missingLangs,
     })
@@ -703,6 +707,9 @@ export async function buildGraph(
   for (const node of nodes) {
     delete node._embedding
   }
+
+  // ── Layout: compute 2D positions server-side (orbital seed → FA2 → Noverlap) ──
+  computeLayout(nodes, edges)
 
   // ── Stats ───────────────────────────────────────────────────────────────
 

@@ -21,6 +21,9 @@ function makeNode(overrides: Partial<GraphNode> & { id: string }): GraphNode {
     navSource: null,
     navSection: null,
     role: "moon",
+    x: 0,
+    y: 0,
+    z: 0,
     ...overrides,
   }
 }
@@ -40,10 +43,10 @@ function angDiff(a: number, b: number) {
 
 // ── Behavior 1: Sun at origin ─────────────────────────────────────────────────
 describe("sun placement", () => {
-  test("sun placed at origin", () => {
+  test("sun placed at origin with z=0", () => {
     const nodes = [makeNode({ id: "sun", role: "sun", depth: 0 })]
     const positions = computeSolarOrbitLayout(nodes)
-    expect(positions.get("sun")).toEqual({ x: 0, y: 0 })
+    expect(positions.get("sun")).toEqual({ x: 0, y: 0, z: 0 })
   })
 })
 
@@ -58,12 +61,12 @@ describe("planet ring", () => {
     ]
     const pos = computeSolarOrbitLayout(nodes)
     const dists = ["p1", "p2", "p3"].map(id => dist(pos.get(id)!))
-    expect(dists[0]).toBeCloseTo(dists[1], 0)
-    expect(dists[1]).toBeCloseTo(dists[2], 0)
+    expect(dists[0]).toBeCloseTo(dists[1]!, 0)
+    expect(dists[1]).toBeCloseTo(dists[2]!, 0)
   })
 
-  // ── Behavior 3: Ring radius grows with planet count ──────────────────────────
-  test("planet ring radius grows with more planets", () => {
+  // ── Behavior 3: Ring radius grows with node count ─────────────────────────
+  test("planet ring radius grows with more nodes", () => {
     const base = [makeNode({ id: "sun", role: "sun", depth: 0 })]
 
     const few = computeSolarOrbitLayout([
@@ -83,7 +86,7 @@ describe("planet ring", () => {
   })
 })
 
-// ── Behavior 4: Moons within MOON_R of their planet ──────────────────────────
+// ── Behavior 4: Moons within moonLocalRadius of their planet ─────────────────
 describe("moon placement", () => {
   test("moons are closer to their planet than to the sun", () => {
     const nodes = [
@@ -100,7 +103,7 @@ describe("moon placement", () => {
     }
   })
 
-  test("all moons equidistant from their planet (on a ring)", () => {
+  test("all moons equidistant from their planet", () => {
     const nodes = [
       makeNode({ id: "sun", role: "sun", depth: 0 }),
       makeNode({ id: "planet", role: "planet", community: "c0" }),
@@ -111,8 +114,8 @@ describe("moon placement", () => {
     const pos = computeSolarOrbitLayout(nodes)
     const pPos = pos.get("planet")!
     const moonDists = ["m1", "m2", "m3"].map(id => dist(pos.get(id)!, pPos))
-    expect(moonDists[0]).toBeCloseTo(moonDists[1], 0)
-    expect(moonDists[1]).toBeCloseTo(moonDists[2], 0)
+    expect(moonDists[0]).toBeCloseTo(moonDists[1]!, 0)
+    expect(moonDists[1]).toBeCloseTo(moonDists[2]!, 0)
   })
 })
 
@@ -134,7 +137,7 @@ describe("asteroid placement", () => {
   })
 })
 
-// ── Behavior 6: Same-community planets adjacent on ring ───────────────────────
+// ── Behavior 6: Same-community planets adjacent (arc-per-community) ───────────
 describe("community grouping", () => {
   test("same-community planets have smaller angular gap than cross-community planets", () => {
     const nodes = [
@@ -150,5 +153,25 @@ describe("community grouping", () => {
     const cross = angDiff(angle(pos.get("pa1")!), angle(pos.get("pb1")!))
     expect(sameCa).toBeLessThan(cross)
     expect(sameCb).toBeLessThan(cross)
+  })
+})
+
+// ── Behavior 7: z = depth * -60 ───────────────────────────────────────────────
+describe("z depth encoding", () => {
+  test("sun has z=0 (depth=0)", () => {
+    const nodes = [makeNode({ id: "sun", role: "sun", depth: 0 })]
+    const pos = computeSolarOrbitLayout(nodes)
+    expect(pos.get("sun")!.z).toBe(0)
+  })
+
+  test("nodes at depth d have z = d * -60", () => {
+    const nodes = [
+      makeNode({ id: "sun", role: "sun", depth: 0 }),
+      makeNode({ id: "planet", role: "planet", depth: 1, community: "c0" }),
+      makeNode({ id: "moon", role: "moon", depth: 2, community: "c0" }),
+    ]
+    const pos = computeSolarOrbitLayout(nodes)
+    expect(pos.get("planet")!.z).toBe(-60)
+    expect(pos.get("moon")!.z).toBe(-120)
   })
 })
